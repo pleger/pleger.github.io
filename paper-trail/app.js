@@ -283,7 +283,7 @@ function reviewPanel(request, choice) {
  if (!request) return empty("Request not found or you do not have access.");
  const p = state.papers.find(p => p.id === request.paper_id);
  const mayDecide = request.status === "pending" && (admin() || request.author_id === actual()?.id);
- const label = { title:"Title", description:"Description", kind:"Type", venue:"Journal or conference", github_url:"Repository", status:"Status", deadline:"Deadline", researcher_ids:"Participants", is_project:"Project" };
+ const label = { title:"Title", description:"Description", kind:"Type", venue:"Journal or conference", github_url:"Repository", status:"Status", status_effective_date:"Status date", deadline:"Deadline", researcher_ids:"Participants", is_project:"Project" };
  const format = (k,v) => k === "researcher_ids" && Array.isArray(v) ? v.map(id => full(person(id))).join(", ") : k === "status" ? statusLabel(v) : v === null ? "None" : typeof v === "boolean" ? (v ? "Yes" : "No") : String(v ?? "");
  const rows = Object.keys(request.proposed).map(k => `<div class="activity-row"><div class="row-content"><strong>${esc(label[k] || k)}</strong><div class="row-sub">Current at request: ${esc(format(k,request.original[k]))}</div><div>Proposed: ${esc(format(k,request.proposed[k]))}</div></div></div>`).join("");
  return pageHead("Review change request", p?.title || "Paper") + `<div class="panel"><p>Requested by ${esc(full(person(request.requester_id)))} · ${esc(request.status)}</p>${rows}${mayDecide ? `<p>${choice === "accept" ? "Confirm acceptance to apply these changes." : choice === "reject" ? "Confirm rejection to leave the paper unchanged." : "Choose whether to accept or reject these changes."}</p><div class="detail-actions"><button class="button primary" data-review-decision="${esc(request.id)}:accept">Accept changes</button><button class="button" data-review-decision="${esc(request.id)}:reject">Reject changes</button></div>` : ""}</div>`;
@@ -649,6 +649,8 @@ function openEditor(type, id) {
         statuses.map((s) => [s, statusLabel(s)]),
         row.status || "iniciando",
       ) +
+      field("status_effective_date", "Date of this status", "date", row.status_effective_date || "") +
+      '<p class="hint">Optional. If omitted when changing status, today’s date and time are recorded. You can correct the date later.</p>' +
       `<label class="checkbox-field"><input type="checkbox" name="is_project" ${row.is_project ? "checked" : ""}> This paper also functions as a project</label>` +
       deadlineFields(row.deadline) +
       participantFields(
@@ -746,6 +748,8 @@ $("#editor").addEventListener("submit", async (e) => {
           str("deadline_mode") === "none" ? null : str("deadline") || null,
         researcher_ids: f.getAll("researcher_ids"),
       };
+      const statusDate = str("status_effective_date");
+      if (statusDate || (id && row.status !== state.papers.find(p => p.id === id)?.status)) row.status_effective_date = statusDate || null;
       if (!row.researcher_ids.length)
         throw Error("Select at least one researcher.");
       if (!id && !admin() && !row.researcher_ids.includes(actual().id))
@@ -914,6 +918,7 @@ document.addEventListener("click", async (e) => {
       );
 });
 document.addEventListener("change", async (e) => {
+  if (e.target.name === "status" && e.target.closest("#editor")) { const date = $("#f-status_effective_date"); if (date) date.value = ""; return; }
   if (e.target.id === "creator-filter") { creatorFilter = e.target.value; render(); return; }
   if (e.target.id === "paper-sort") { paperSort = e.target.value; render(); return; }
   if (e.target.id === "paper-layout") { paperLayout = e.target.value; render(); return; }
