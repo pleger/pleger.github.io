@@ -1,3 +1,4 @@
+import {timelineView} from './timeline.js';
 import {
   deadlineFields,
   syncDeadlineFields,
@@ -95,6 +96,8 @@ function loginLogsPanel() {
 let invitationDraft = null;
 let googleEnabled = false,
   unsavedPrefs = false;
+let timelineFilters = { status: null, participant: null, paper: null };
+let timelineEvents = null, timelineLoading = false, timelineError = '';
 let state = { researchers: [], papers: [], tickets: [], activity: [] };
 function notice(s) {
   $("#notice").textContent = s;
@@ -408,6 +411,7 @@ function render() {
       tickets: "My tickets",
       researchers: "Researchers",
       activity: "Activity",
+      timeline: "Status timeline",
     }[section] || "Administration");
   if (!signed) {
     const pendingInvite = window.sessionStorage.getItem("paper-trail-invite");
@@ -434,6 +438,12 @@ function render() {
   else if (route === "admin/login-logs") html = loginLogsPanel();
   else if (route === "admin/notifications") html = notificationsPanel();
   else if (route === "admin/invitations") html = invitationsPanel();
+  else if (route === "timeline") {
+    html = pageHead("Status timeline", "Follow each paper’s editorial history over time.");
+    if (timelineEvents === null && !timelineError) { html += empty("Loading status history…"); if (!timelineLoading) loadTimeline(); }
+    else if (timelineError) html += empty(`Status history could not be loaded: ${esc(timelineError)}`);
+    else html += timelineView(visiblePapers(), activeResearchers(), timelineEvents, timelineFilters);
+  }
   else if (route === "papers")
     html =
       pageHead(
@@ -1005,6 +1015,7 @@ async function syncSession(session) {
   user = session?.user;
   selected = undefined;
   state = { researchers: [], papers: [], tickets: [], activity: [] };
+  timelineEvents = null; timelineError = ""; timelineFilters = {status:null, participant:null, paper:null};
   documents = {}; documentLoading.clear(); reviewCache = {}; reviewLoading.clear();
   outbox = [];
   loginLogs = [];
@@ -1041,7 +1052,7 @@ async function syncSession(session) {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "activity" },
-        () => refresh().catch((err) => notice(err.message)),
+        () => { timelineEvents = null; timelineError = ""; refresh().catch((err) => notice(err.message)); },
       )
       .subscribe();
     timer = setInterval(
@@ -1298,3 +1309,13 @@ $("#modal").addEventListener("close", () => {
   editing = null;
 });
 start();
+
+async function loadTimeline() {
+ timelineLoading = true; const generation = authGeneration; const all=[];
+ try { for(let offset=0;;offset+=1000) { const {data,error}=await db.from('paper_status_history').select('id,paper_id,status,occurred_at,source').order('id').range(offset,offset+999); if(error) throw error; all.push(...data); if(data.length<1000) break; } if(generation===authGeneration) timelineEvents=all; }
+ catch(err) { if(generation===authGeneration) timelineError=err.message; }
+ finally { timelineLoading=false; if(generation===authGeneration && location.hash==='#timeline') render(); }
+}
+document.addEventListener('input', e=>{ if(e.target.matches('[data-timeline-search]')) { const q=e.target.value.toLowerCase(); e.target.closest('.timeline-menu').querySelectorAll('[data-timeline-option]').forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(q)); }});
+document.addEventListener('change', e=>{ if(e.target.matches('[data-timeline-all]')) e.target.closest('.timeline-menu').querySelectorAll('[data-timeline-option] input').forEach(box=>box.checked=e.target.checked); });
+document.addEventListener('click', e=>{ const button=e.target.closest('[data-timeline-apply], [data-timeline-clear]'); if(!button) return; const key=button.dataset.timelineApply || button.dataset.timelineClear; if(button.hasAttribute('data-timeline-clear')) timelineFilters[key]=null; else { const boxes=[...button.closest('.timeline-menu').querySelectorAll('[data-timeline-option] input')]; const chosen=boxes.filter(b=>b.checked).map(b=>b.value); timelineFilters[key]=chosen.length===boxes.length?null:new Set(chosen); } render(); });
