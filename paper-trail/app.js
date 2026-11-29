@@ -1,4 +1,4 @@
-import {timelineView} from './timeline.js';
+import {timelineView} from './timeline.js?v=20261129-status-date';
 import {
   deadlineFields,
   syncDeadlineFields,
