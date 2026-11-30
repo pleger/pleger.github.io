@@ -510,7 +510,6 @@ function render() {
           canWork: canWork(p.id),
           admin: admin(), role: paperRole(p),
         }) +
-        paperAuditPanel(p) +
         documentsPanel(p) +
         emailAvailability(settings, admin()) +
         `<div class="section-head"><h2>Paper tickets <span class="badge">${ts.filter((t) => t.completed).length}/${ts.length} completed</span></h2>${canWork(p.id) ? addButton("ticket", "New ticket") : ""}</div><div class="panel">${
@@ -523,7 +522,7 @@ function render() {
             .filter((t) => t.assignee_id === me() && !t.completed)
             .map(taskRow)
             .join("") || empty("You have no pending tasks assigned.")
-        }</div>`;
+        }</div>` + paperAuditPanel(p);
     }
   } else
     html = empty(
@@ -1193,7 +1192,7 @@ function notificationsPanel() {
       )
       .join(
         "",
-      )}${select("stale_after_weeks", "Weeks without a status change", Array.from({length: 52}, (_, i) => [String(i + 1), `${i + 1} ${i === 0 ? "week" : "weeks"}`]), String(settings.stale_after_weeks ?? 4))}<p class="hint">Papers exceeding this threshold are highlighted in the dashboard and mentioned in each scheduled weekly summary.</p>${select("weekly_day", "Weekly summary day", [["1", "Monday"], ["2", "Tuesday"], ["3", "Wednesday"], ["4", "Thursday"], ["5", "Friday"], ["6", "Saturday"], ["7", "Sunday"]], String(settings.weekly_day ?? 1))}${select("weekly_hour", "Weekly summary time (Santiago)", Array.from({length: 24}, (_, h) => [String(h), `${String(h).padStart(2, "0")}:00`]), String(settings.weekly_hour ?? 9))}<p class="hint">Times use Santiago local time, including daylight saving changes. One summary is sent per paper per calendar week.</p><p id="notification-result" role="status"></p><div class="detail-actions"><button class="button primary">Save settings</button><button type="button" class="button" id="test-email">Send test to my email</button></div></form></div><div class="section-head"><h2>Recent deliveries</h2></div><div class="panel">${outbox.map((o) => `<div class="activity-row"><div class="row-content"><div class="row-title">${esc({ pending: "Queued", sending: "Sending", sent: "Sent", failed: "Error", cancelled: "Cancelled" }[o.status] || o.status)} · ${o.attempts} attempts</div><div class="row-sub">${esc(new Date(o.created_at).toLocaleString("en-GB"))} ${esc(o.last_error || "")}</div></div></div>`).join("") || empty("No emails have been queued yet. Only enabled events generate emails while sending is enabled.")}</div>`
+      )}${select("stale_after_weeks", "Weeks without a status change", Array.from({length: 52}, (_, i) => [String(i + 1), `${i + 1} ${i === 0 ? "week" : "weeks"}`]), String(settings.stale_after_weeks ?? 4))}<p class="hint">Papers exceeding this threshold are highlighted in the dashboard and mentioned in each scheduled weekly summary.</p>${select("weekly_day", "Weekly summary day", [["1", "Monday"], ["2", "Tuesday"], ["3", "Wednesday"], ["4", "Thursday"], ["5", "Friday"], ["6", "Saturday"], ["7", "Sunday"]], String(settings.weekly_day ?? 1))}${select("weekly_hour", "Weekly summary time (Santiago)", Array.from({length: 24}, (_, h) => [String(h), `${String(h).padStart(2, "0")}:00`]), String(settings.weekly_hour ?? 9))}<p class="hint">Times use Santiago local time, including daylight saving changes. One summary is sent per researcher per calendar week.</p><p id="notification-result" role="status"></p><div class="detail-actions"><button class="button primary">Save settings</button><button type="button" class="button" id="test-email">Send test to my email</button></div></form></div><div class="section-head"><h2>Recent deliveries</h2></div><div class="panel">${outbox.map((o) => `<div class="activity-row"><div class="row-content"><div class="row-title">${esc({ pending: "Queued", sending: "Sending", sent: "Sent", failed: "Error", cancelled: "Cancelled" }[o.status] || o.status)} · ${o.attempts} attempts</div><div class="row-sub">${esc(new Date(o.created_at).toLocaleString("en-GB"))} ${esc(o.last_error || "")}</div></div></div>`).join("") || empty("No emails have been queued yet. Only enabled events generate emails while sending is enabled.")}</div>`
   );
 }
 function invitationsPanel() {
