@@ -59,6 +59,8 @@ let settings = {
   app_url: "https://pleger.github.io/paper-tracker/",
 };
 let staleAfterWeeks = 4;
+let paperAudit = {};
+let paperAuditLoading = new Set();
 let reviewCache = {};
 let reviewLoading = new Set();
 let documents = {};
@@ -508,6 +510,7 @@ function render() {
           canWork: canWork(p.id),
           admin: admin(), role: paperRole(p),
         }) +
+        paperAuditPanel(p) +
         documentsPanel(p) +
         emailAvailability(settings, admin()) +
         `<div class="section-head"><h2>Paper tickets <span class="badge">${ts.filter((t) => t.completed).length}/${ts.length} completed</span></h2>${canWork(p.id) ? addButton("ticket", "New ticket") : ""}</div><div class="panel">${
@@ -1020,6 +1023,7 @@ async function syncSession(session) {
   user = session?.user;
   selected = undefined;
   state = { researchers: [], papers: [], tickets: [], activity: [] };
+  paperAudit = {};
   timelineEvents = null; timelineError = ""; timelineFilters = {status:null, participant:null, paper:null};
   documents = {}; documentLoading.clear(); reviewCache = {}; reviewLoading.clear();
   outbox = [];
@@ -1057,7 +1061,7 @@ async function syncSession(session) {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "activity" },
-        () => { timelineEvents = null; timelineError = ""; refresh().catch((err) => notice(err.message)); },
+        () => { paperAudit = {}; timelineEvents = null; timelineError = ""; refresh().catch((err) => notice(err.message)); },
       )
       .subscribe();
     timer = setInterval(
@@ -1324,3 +1328,23 @@ async function loadTimeline() {
 document.addEventListener('input', e=>{ if(e.target.matches('[data-timeline-search]')) { const q=e.target.value.toLowerCase(); e.target.closest('.timeline-menu').querySelectorAll('[data-timeline-option]').forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(q)); }});
 document.addEventListener('change', e=>{ if(e.target.matches('[data-timeline-all]')) e.target.closest('.timeline-menu').querySelectorAll('[data-timeline-option] input').forEach(box=>box.checked=e.target.checked); });
 document.addEventListener('click', e=>{ const button=e.target.closest('[data-timeline-apply], [data-timeline-clear]'); if(!button) return; const key=button.dataset.timelineApply || button.dataset.timelineClear; if(button.hasAttribute('data-timeline-clear')) timelineFilters[key]=null; else { const boxes=[...button.closest('.timeline-menu').querySelectorAll('[data-timeline-option] input')]; const chosen=boxes.filter(b=>b.checked).map(b=>b.value); timelineFilters[key]=chosen.length===boxes.length?null:new Set(chosen); } render(); });
+
+async function loadPaperAudit(id, offset = 0) {
+ if (paperAuditLoading.has(id)) return;
+ paperAuditLoading.add(id);
+ try {
+  const {data,error}=await db.from('paper_audit_log').select('*').eq('paper_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+49);
+  if(error) throw error;
+  paperAudit[id]={rows:offset ? [...(paperAudit[id]?.rows||[]),...data] : data,more:data.length===50};
+ } catch(error) {paperAudit[id]={error:error.message,rows:[],more:false};}
+ finally {paperAuditLoading.delete(id);if(location.hash===`#paper/${id}`&&!$('#modal').open) render();}
+}
+function paperAuditPanel(p) {
+ const audit=paperAudit[p.id]; if(!audit&&!paperAuditLoading.has(p.id)) loadPaperAudit(p.id);
+ const labels={title:'Title',description:'Description',kind:'Type',venue:'Journal or conference',github_url:'Repository',status:'Status',status_effective_date:'Status date',deadline:'Deadline',researcher_ids:'Participants',is_project:'Project',assignee_id:'Assigned to',completed:'Completed',proposed:'Proposed changes'};
+ const names={paper_insert:'Paper created',paper_update:'Paper updated',ticket_insert:'Ticket created',ticket_update:'Ticket updated',ticket_delete:'Ticket deleted',request_submitted:'Change requested',request_accepted:'Change request accepted',request_rejected:'Change request rejected'};
+ const display=(key,value)=>{if(value==null)return 'None';if(key==='researcher_ids'&&Array.isArray(value))return value.map(id=>full(person(id))).join(', ');if(key==='assignee_id')return full(person(value));if(key==='status' && typeof value==='string')return statusLabel(value);if(typeof value==='boolean')return value?'Yes':'No';if(typeof value==='object')return JSON.stringify(value,null,2);return String(value)||'(empty)';};
+ const rows=(audit?.rows||[]).map(a=>`<article class="audit-event"><div class="row-title">${esc(names[a.event_type]||a.event_type)}${a.entity_title?' · '+esc(a.entity_title):''}</div><div class="row-sub">${esc(a.actor_name)} · ${esc(new Date(a.created_at).toLocaleString('en-GB'))}</div><dl>${Object.entries(a.changes||{}).map(([key,v])=>`<div><dt>${esc(labels[key]||key)}</dt><dd><span>Before: ${esc(display(key,v.before))}</span><span>After: ${esc(display(key,v.after))}</span></dd></div>`).join('')}</dl></article>`).join('');
+ return `<div class="section-head"><h2>Paper activity log</h2></div><div class="panel"><p class="hint">Detailed changes are recorded from the time this feature was enabled. Earlier events may appear in Team activity.</p>${!audit?'Loading activity…':audit.error?`<p role="alert">${esc(audit.error)}</p>`:rows||empty('No detailed activity recorded yet.')}${audit?.more?`<button class="button" data-audit-more="${esc(p.id)}">Load more</button>`:''}</div>`;
+}
+document.addEventListener('click',e=>{const button=e.target.closest('[data-audit-more]');if(button)loadPaperAudit(button.dataset.auditMore,paperAudit[button.dataset.auditMore]?.rows.length||0);});
