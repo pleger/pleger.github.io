@@ -277,6 +277,7 @@ function filteredPapers() {
 async function loadReview(id) {
  try {
   const { data, error } = await db.from("paper_change_requests").select("*").eq("id", id).maybeSingle(); if (error) throw error;
+  if (data) { const doc = await db.from("paper_request_documents").select("object_path").eq("request_id",id).maybeSingle(); if (doc.error) throw doc.error; data.document = doc.data; }
   reviewCache[id] = data;
  } catch (err) { reviewCache[id] = null; notice(err.message); }
  finally { reviewLoading.delete(id); if (location.hash.startsWith(`#review/${id}`)) render(); }
@@ -288,20 +289,22 @@ function reviewPanel(request, choice) {
  const label = { title:"Title", description:"Description", kind:"Type", venue:"Journal or conference", github_url:"Repository", status:"Status", status_effective_date:"Status date", deadline:"Deadline", researcher_ids:"Participants", is_project:"Project" };
  const format = (k,v) => k === "researcher_ids" && Array.isArray(v) ? v.map(id => full(person(id))).join(", ") : k === "status" ? statusLabel(v) : v === null ? "None" : typeof v === "boolean" ? (v ? "Yes" : "No") : String(v ?? "");
  const rows = Object.keys(request.proposed).map(k => `<div class="activity-row"><div class="row-content"><strong>${esc(label[k] || k)}</strong><div class="row-sub">Current at request: ${esc(format(k,request.original[k]))}</div><div>Proposed: ${esc(format(k,request.proposed[k]))}</div></div></div>`).join("");
- return pageHead("Review change request", p?.title || "Paper") + `<div class="panel"><p>Requested by ${esc(full(person(request.requester_id)))} · ${esc(request.status)}</p>${rows}${mayDecide ? `<p>${choice === "accept" ? "Confirm acceptance to apply these changes." : choice === "reject" ? "Confirm rejection to leave the paper unchanged." : "Choose whether to accept or reject these changes."}</p><div class="detail-actions"><button class="button primary" data-review-decision="${esc(request.id)}:accept">Accept changes</button><button class="button" data-review-decision="${esc(request.id)}:reject">Reject changes</button></div>` : ""}</div>`;
+ return pageHead("Review change request", p?.title || "Paper") + `<div class="panel"><p>Requested by ${esc(full(person(request.requester_id)))} · ${esc(request.status)}</p>${rows}${request.document ? `<div class="activity-row"><div class="row-content"><strong>Proposed document</strong><div>${esc(request.document.object_path.split('/').pop().replace(/^[0-9a-f-]{36}-/i,''))}</div></div><button type="button" class="button small" data-download-document="${esc(request.document.object_path)}">Download for review</button></div>` : ''}${mayDecide ? `<p>${choice === "accept" ? "Confirm acceptance to apply these changes." : choice === "reject" ? "Confirm rejection to leave the paper unchanged." : "Choose whether to accept or reject these changes."}</p><div class="detail-actions"><button class="button primary" data-review-decision="${esc(request.id)}:accept">Accept changes</button><button class="button" data-review-decision="${esc(request.id)}:reject">Reject changes</button></div>` : ""}</div>`;
 }
 const documentBucket = "paper-documents";
 const documentTypes = { pdf: "application/pdf", doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
 function documentsPanel(p) {
  const files = documents[p.id];
  if (!files && !documentLoading.has(p.id)) { documentLoading.add(p.id); loadDocuments(p.id); }
- return `<div class="section-head"><h2>Paper documents</h2></div><div class="panel">${files ? files.map(file => `<div class="person-row"><span class="row-content">${esc(file.name.replace(/^[0-9a-f-]{36}-/i, ""))}</span><button type="button" class="button small" data-download-document="${esc(p.id + "/" + file.name)}">Download</button></div>`).join("") || empty("No documents uploaded yet.") : empty("Loading documents…")}</div>`;
+ return `<div class="section-head"><h2>Paper documents</h2></div><div class="panel">${files ? files.map(file => `<div class="person-row"><span class="row-content">${esc(file.name.replace(/^[0-9a-f-]{36}-/i, ""))}</span><button type="button" class="button small" data-download-document="${esc(file.path || (p.id + "/" + file.name))}">Download</button></div>`).join("") || empty("No documents uploaded yet.") : empty("Loading documents…")}</div>`;
 }
 async function loadDocuments(paperId) {
  try {
   const { data, error } = await db.storage.from(documentBucket).list(paperId, { limit: 100, sortBy: { column: "created_at", order: "desc" } });
   if (error) throw error;
-  documents[paperId] = data.filter(x => x.id);
+  const proposed = await db.rpc("approved_paper_documents", { paper: paperId });
+  if (proposed.error) throw proposed.error;
+  documents[paperId] = [...data.filter(x => x.id), ...proposed.data.map(d=>({name:d.object_path.split('/').pop(),path:d.object_path}))];
  } catch (err) { documents[paperId] = []; notice(`Could not load documents: ${err.message}`); }
  finally { documentLoading.delete(paperId); if (location.hash === `#paper/${paperId}` && !$("#modal").open) render(); }
 }
@@ -628,7 +631,7 @@ function openEditor(type, id) {
         'required maxlength="300"',
       ) +
       textarea("description", "Description", row.description) +
-      (requestMode ? '<p class="hint">Changes will be sent to the author for approval. Documents cannot be included in a change request.</p>' : '<label for="f-document">Document (PDF, DOC or DOCX; max 20 MB)</label><input id="f-document" name="document" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"><p class="hint">The file is private to this paper’s participants and administrators.</p>') +
+      (requestMode ? '<p class="hint">Changes and documents will be sent to the author for approval.</p>' : '') + '<label for="f-document">Document (PDF, DOC or DOCX; max 20 MB)</label><input id="f-document" name="document" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"><p class="hint">' + (requestMode ? 'The author can review the document; participants can access it after approval.' : 'The file is private to this paper’s participants and administrators.') + '</p>'  +
       select(
         "kind",
         "Type",
@@ -773,7 +776,10 @@ $("#editor").addEventListener("submit", async (e) => {
       };
     if (editing.requestMode) {
       const { id: ignored, ...changes } = row;
-      const { error } = await db.rpc("request_paper_changes", { paper: id, changes });
+      const file=f.get("document"), info=validateDocument(file);
+      let path=editing.stagedDocumentPath || null;
+      if(info && !path) { const filename=file.name.normalize("NFKC").replace(/[^a-zA-Z0-9._-]/g,"_").slice(-120) || `document.${info.ext}`; path=`${id}/pending/${actual().id}/${crypto.randomUUID()}-${filename}`; const upload=await db.storage.from(documentBucket).upload(path,file,{contentType:info.type,upsert:false}); if(upload.error) throw upload.error; editing.stagedDocumentPath=path; }
+      const { error } = await (path ? db.rpc("request_paper_changes_with_document", { paper: id, changes, document_path:path }) : db.rpc("request_paper_changes", { paper: id, changes }));
       if (error) throw error;
       $("#modal").close(); notice("Change request submitted and the email queued for delivery."); return;
     }
@@ -812,7 +818,7 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   if (b.dataset.reviewDecision) {
     b.disabled = true;
-    try { const [id, decision] = b.dataset.reviewDecision.split(":"); const { data, error } = await db.rpc("decide_paper_changes", { request_id: id, decision }); if (error) throw error; delete reviewCache[id]; await refresh(); notice(`Request ${data}. The requester will be notified by email.`); }
+    try { const [id, decision] = b.dataset.reviewDecision.split(":"); const { data, error } = await db.rpc("decide_paper_changes", { request_id: id, decision }); if (error) throw error; delete reviewCache[id]; documents = {}; await refresh(); notice(`Request ${data}. The requester will be notified by email.`); }
     catch (err) { notice(err.message); b.disabled = false; }
     return;
   }
@@ -920,6 +926,7 @@ document.addEventListener("click", async (e) => {
       );
 });
 document.addEventListener("change", async (e) => {
+  if (e.target.name === "document" && editing?.requestMode) { editing.stagedDocumentPath = null; return; }
   if (e.target.name === "status" && e.target.closest("#editor")) { const date = $("#f-status_effective_date"); if (date) date.value = ""; return; }
   if (e.target.id === "creator-filter") { creatorFilter = e.target.value; render(); return; }
   if (e.target.id === "paper-sort") { paperSort = e.target.value; render(); return; }
