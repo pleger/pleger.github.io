@@ -49,3 +49,12 @@ export function visibleResearcherId(researchers, user, viewId) {
     ? viewId
     : actual?.id;
 }
+
+export function ticketMatchesFilter(ticket, filter, today = new Date()) {
+  const n = ticket.deadline ? daysUntil(ticket.deadline, today) : null;
+  if (filter === "pending") return !ticket.completed;
+  if (filter === "completed") return !!ticket.completed;
+  if (filter === "overdue") return !ticket.completed && n !== null && n < 0;
+  if (filter === "soon") return !ticket.completed && n !== null && n >= 0 && n <= 7;
+  return true;
+}

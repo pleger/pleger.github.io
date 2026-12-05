@@ -14,7 +14,8 @@ import {
   safeUrl,
   signedInResearcher,
   visibleResearcherId,
-} from "./domain.js";
+  ticketMatchesFilter,
+} from "./domain.js?v=20261205-tickets";
 const $ = (s) => document.querySelector(s),
   esc = (v) =>
     String(v ?? "").replace(
@@ -41,6 +42,7 @@ let db,
   creatorFilter = "",
   paperLayout = "grid",
   paperSort = "newest",
+  ticketFilter = "pending",
   authGeneration = 0;
 let settings = {
   id: 1,
@@ -155,10 +157,10 @@ function dateLabel(d) {
     month: "short",
   }).format(new Date(d + "T12:00:00"));
 }
-function due(d) {
-  const n = daysUntil(d);
+function due(d, completed = false) {
+  const n = completed ? null : daysUntil(d);
   return d
-    ? `<span class="date ${n < 0 ? "overdue" : ""}">${esc(dateLabel(d))}${n < 0 ? " · overdue" : n === 0 ? " · today" : ""}</span>`
+    ? `<span class="date ${n !== null && n < 0 ? "overdue" : ""}">${esc(dateLabel(d))}${n !== null && n < 0 ? " · overdue" : n === 0 ? " · today" : ""}</span>`
     : '<span class="date">No date</span>';
 }
 function avatars(ids) {
@@ -324,7 +326,7 @@ async function uploadDocument(paperId, file, info) {
  delete documents[paperId];
 }
 function taskRow(t) {
-  return `<div class="task-row ${t.completed ? "completed" : ""}"><select aria-label="Ticket status" data-ticket-status="${t.id}" ${canWork(t.paper_id) ? "" : "disabled"}><option value="false" ${!t.completed ? "selected" : ""}>Pending</option><option value="true" ${t.completed ? "selected" : ""}>Completed</option></select><div class="row-content"><div class="row-title">${esc(t.title)}</div><span class="creator-tag">Created by ${esc(person(t.created_by) ? full(person(t.created_by)) : "Unknown")}</span><div class="row-sub"><a href="#paper/${t.paper_id}">${esc(state.papers.find((p) => p.id === t.paper_id)?.title || "Paper")}</a> · ${esc(full(person(t.assignee_id)))}</div>${t.description ? `<div class="row-sub">${esc(t.description)}</div>` : ""}</div>${due(t.deadline)}<button class="button small" data-export-ticket="${t.id}">Export Excel</button>${canWork(t.paper_id) ? `<button class="button small" data-edit-ticket="${t.id}">Edit</button>` : ""}</div>`;
+  return `<div class="task-row ${t.completed ? "completed" : ""}" data-ticket-row="${esc(t.id)}"><select aria-label="Ticket status" data-ticket-status="${t.id}" ${canWork(t.paper_id) ? "" : "disabled"}><option value="false" ${!t.completed ? "selected" : ""}>Pending</option><option value="true" ${t.completed ? "selected" : ""}>Completed</option></select><div class="row-content"><a class="row-title ticket-title" href="#ticket/${esc(t.id)}">${esc(t.title)}</a><span class="creator-tag">Created by ${esc(person(t.created_by) ? full(person(t.created_by)) : "Unknown")}</span><div class="row-sub"><a href="#paper/${t.paper_id}">${esc(state.papers.find((p) => p.id === t.paper_id)?.title || "Paper")}</a> · ${esc(full(person(t.assignee_id)))}</div>${t.description ? `<div class="row-sub">${esc(t.description)}</div>` : ""}</div>${due(t.deadline, t.completed)}<button class="button small" data-export-ticket="${t.id}">Export Excel</button>${canWork(t.paper_id) ? `<button class="button small" data-edit-ticket="${t.id}">Edit</button>` : ""}</div>`;
 }
 function empty(text) {
   return `<div class="empty">${text}</div>`;
@@ -391,7 +393,7 @@ function dashboard() {
 }
 function render() {
   const route = location.hash.slice(1) || "dashboard",
-    section = route.startsWith("paper/") ? "papers" : route;
+    section = route.startsWith("paper/") ? "papers" : route.startsWith("ticket/") ? "tickets" : route;
   const signed = canEdit();
   $(".sidebar nav").hidden = !signed;
   $("#admin-menu").hidden = !admin();
@@ -475,9 +477,9 @@ function render() {
   else if (route === "tickets")
     html =
       pageHead("My tickets", "Your contribution, step by step.") +
-      `<div class="panel">${
+      `<div class="toolbar ticket-toolbar"><label for="ticket-filter">Show tickets</label><select id="ticket-filter">${[["pending","Pending (hide completed)"],["overdue","Overdue"],["soon","Due within 7 days"],["completed","Completed"],["all","All tickets"]].map(([value,label])=>`<option value="${value}" ${ticketFilter===value?"selected":""}>${label}</option>`).join("")}</select></div><div class="panel">${
         state.tickets
-          .filter((t) => t.assignee_id === me())
+          .filter((t) => t.assignee_id === me() && ticketMatchesFilter(t,ticketFilter))
           .sort(
             (a, b) =>
               Number(a.completed) - Number(b.completed) ||
@@ -485,8 +487,13 @@ function render() {
           )
           .map(taskRow)
           .join("") ||
-        empty("You have no assigned tickets. You can create one from a paper.")
+        empty("No assigned tickets match this filter.")
       }</div>`;
+  else if (route.startsWith("ticket/")) {
+    const ticket = state.tickets.find(t => t.id === route.split("/")[1]);
+    if (!ticket || !visiblePapers().some(p => p.id === ticket.paper_id)) html = empty("Ticket not found.");
+    else html = pageHead("Ticket details", "Review the ticket and open its paper.", '<a class="button" href="#tickets">← My tickets</a>') + `<div class="panel">${taskRow(ticket)}</div>`;
+  }
   else if (route === "activity") {
     localStorage.setItem("paper-trail-seen", new Date().toISOString());
     html =
@@ -814,6 +821,8 @@ document.addEventListener("click", async (e) => {
   if (menu.open && !menu.contains(e.target)) menu.open = false;
   if (e.target.closest('a[href="#admin/notifications"]') && $("#modal").open)
     $("#modal").close();
+  const ticketRow = e.target.closest('[data-ticket-row]');
+  if (ticketRow && !e.target.closest('a,button,select,input,label,textarea')) { location.hash = `#ticket/${ticketRow.dataset.ticketRow}`; return; }
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.reviewDecision) {
@@ -928,6 +937,7 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("change", async (e) => {
   if (e.target.name === "document" && editing?.requestMode) { editing.stagedDocumentPath = null; return; }
   if (e.target.name === "status" && e.target.closest("#editor")) { const date = $("#f-status_effective_date"); if (date) date.value = ""; return; }
+  if (e.target.id === "ticket-filter") { ticketFilter = e.target.value; render(); return; }
   if (e.target.id === "creator-filter") { creatorFilter = e.target.value; render(); return; }
   if (e.target.id === "paper-sort") { paperSort = e.target.value; render(); return; }
   if (e.target.id === "paper-layout") { paperLayout = e.target.value; render(); return; }
