@@ -493,7 +493,7 @@ function render() {
   else if (route.startsWith("ticket/")) {
     const ticket = state.tickets.find(t => t.id === route.split("/")[1]);
     if (!ticket || !visiblePapers().some(p => p.id === ticket.paper_id)) html = empty("Ticket not found.");
-    else html = pageHead("Ticket details", "Review the ticket and open its paper.", '<a class="button" href="#tickets">← My tickets</a>') + `<div class="panel">${taskRow(ticket)}</div>`;
+    else html = pageHead("Ticket details", "Review the ticket and open its paper.", `<div class="detail-actions"><a class="button" href="#tickets">← My tickets</a><a class="button primary" href="#paper/${esc(ticket.paper_id)}">Go to paper →</a></div>`) + `<div class="panel">${taskRow(ticket)}</div>`;
   }
   else if (route === "activity") {
     localStorage.setItem("paper-trail-seen", new Date().toISOString());
