@@ -398,6 +398,7 @@ function render() {
   $(".sidebar nav").hidden = !signed;
   $("#admin-menu").hidden = !admin();
   $("#identity").textContent = actual() ? full(actual()) : "";
+  $("#identity").hidden = !actual();
   $("#login").textContent = user ? "Sign out" : "Continue with Google";
   $("#view-user").innerHTML =
     '<option value="">My own view</option>' +
@@ -471,7 +472,7 @@ function render() {
       `<div class="paper-grid">${activeResearchers()
         .map(
           (r) =>
-            `<article class="researcher-card">${avatars([r.id])}<h3>${esc(full(r))}</h3><p>${r.emails.map(esc).join("<br>") || "Email not yet registered"}</p><p><a href="https://orcid.org/${esc(r.orcid)}" target="_blank" rel="noopener noreferrer">ORCID ↗ ${esc(r.orcid)}</a></p>${r.is_admin ? '<span class="badge">Administrator</span>' : ""}${route.startsWith("admin/") ? `<div class="detail-actions"><button class="button small" data-edit-researcher="${r.id}">Edit and permissions</button><button class="button small danger" data-delete-researcher="${r.id}">Delete</button></div>` : ""}</article>`,
+            `<article class="researcher-card">${avatars([r.id])}<h3>${esc(full(r))}</h3><p>${r.emails.map(esc).join("<br>") || "Email not yet registered"}</p><p><a href="https://orcid.org/${esc(r.orcid)}" target="_blank" rel="noopener noreferrer">ORCID ↗ ${esc(r.orcid)}</a></p>${r.github_username ? `<p><a href="https://github.com/${esc(r.github_username)}" target="_blank" rel="noopener noreferrer">GitHub ↗ ${esc(r.github_username)}</a></p>` : ""}${r.is_admin ? '<span class="badge">Administrator</span>' : ""}${route.startsWith("admin/") ? `<div class="detail-actions"><button class="button small" data-edit-researcher="${r.id}">Edit and permissions</button><button class="button small danger" data-delete-researcher="${r.id}">Delete</button></div>` : ""}</article>`,
         )
         .join("")}</div>`;
   else if (route === "tickets")
@@ -564,6 +565,17 @@ function select(name, label, rows, value) {
 function textarea(name, label, value) {
   return `<label for="f-${name}">${label}</label><textarea id="f-${name}" name="${name}">${esc(value || "")}</textarea>`;
 }
+function openProfile() {
+  if (!actual()) return;
+  const r = actual();
+  editing = { type: "profile", id: r.id };
+  $("#dialog-title").textContent = "My profile";
+  $("#form-error").textContent = "";
+  $("#save").textContent = "Save";
+  $("#fields").innerHTML = field("first_name", "First name", "text", r.first_name, 'required maxlength="100"') + field("last_name", "Last name", "text", r.last_name, 'required maxlength="100"') + field("orcid", "ORCID", "text", r.orcid, 'required') + field("github_username", "GitHub username", "text", r.github_username || "", 'maxlength="39"');
+  $("#modal").showModal();
+}
+$("#identity").addEventListener("click", openProfile);
 function openEditor(type, id) {
   if (!requireEdit()) return;
   if (type === "researcher" && !requireAdmin()) return;
@@ -718,6 +730,15 @@ $("#editor").addEventListener("submit", async (e) => {
   const str = (n) => String(f.get(n) || "").trim();
   $("#save").disabled = true;
   try {
+    if (type === "profile") {
+      const orcid = str("orcid").replace(/^https:\/\/orcid.org\//, "").toUpperCase();
+      const github = str("github_username");
+      if (!validOrcid(orcid)) throw Error("Invalid ORCID. Check its digits.");
+      if (github && !/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i.test(github)) throw Error("Invalid GitHub username.");
+      const { error } = await db.rpc("update_my_profile", { first_name: str("first_name"), last_name: str("last_name"), orcid, github_username: github });
+      if (error) throw error;
+      $("#modal").close(); await refresh(); render(); notice("Profile saved."); return;
+    }
     if (type === "researcher") {
       row = {
         ...row,
